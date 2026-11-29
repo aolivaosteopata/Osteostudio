@@ -28,14 +28,24 @@ Funziona **offline** e tutti i dati restano nel database locale dell'iPad: nessu
 
 L'app funziona anche senza connessione. Quando la rete c'è, gli aggiornamenti si scaricano da soli e diventano attivi all'apertura successiva.
 
-## Backup sull'SSD SanDisk
+## Archivio sull'SSD SanDisk
 
-1. Collega l'SSD all'iPad tramite USB-C.
-2. In OsteoStudio vai su **Impostazioni → Esegui backup** e scegli una password di almeno 8 caratteri.
-3. Nel menu di condivisione scegli **Salva in File** e seleziona l'SSD.
+I dati restano sull'iPad mentre lavori. Quando li archivi vengono spostati sull'SSD e cancellati dall'iPad.
 
-Per ripristinare i dati usa **Impostazioni → Ripristina da backup**.
-Conserva la password del backup: **senza di essa il file non si può aprire**.
+**Archivia su SSD** (Impostazioni, oppure il pulsante nell'avviso in alto)
+1. Se l'archivio non è già aperto, scegli il file `OsteoStudio-archivio-…json` più recente sull'SSD: i dati dell'iPad vengono aggiunti. La prima volta scegli invece "Primo archivio".
+2. Tocca **Salva sull'SSD**, poi **Salva in File**, e scegli l'SSD.
+3. Per sicurezza scegli il file appena salvato: se è identico, i pazienti vengono cancellati dall'iPad. Impostazioni, testi e PIN restano.
+
+**Apri archivio**
+Quando ti serve lo storico di un paziente, scegli l'archivio più recente sull'SSD e inserisci la password. Gli eventuali dati nuovi presenti sull'iPad vengono uniti, non persi.
+
+**Note**
+- Ogni archiviazione crea un nuovo file datato: apri sempre il più recente. I file vecchi sono versioni precedenti e puoi eliminarli quando vuoi.
+- Conserva la password: **senza di essa l'archivio non si può aprire**.
+
+**Consensi**
+Alla firma vengono creati due PDF, "Consenso informato – Cognome Nome – data" e "Informativa privacy – Cognome Nome – data", da salvare sull'SSD. Nell'app resta solo la data del consenso con le scelte facoltative.
 
 ## Scorciatoie da tastiera
 
