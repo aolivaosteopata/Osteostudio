@@ -1,7 +1,7 @@
 /* OsteoStudio 3 – gestionale osteopatico offline per iPad.
    Tutti i dati restano nel database locale (IndexedDB) del dispositivo. */
 'use strict';
-const APP = { name: 'OsteoStudio', version: '3.7.0', db: 'osteostudio3', dbVersion: 1 };
+const APP = { name: 'OsteoStudio', version: '3.8.0', db: 'osteostudio3', dbVersion: 1 };
 const STORES = ['patients', 'cycles', 'sessions', 'consents'];
 
 /* =====================================================================
@@ -102,6 +102,13 @@ const DB = {
   del(store, id) { return this.tx(store, 'readwrite', (s) => s.delete(id)); },
   async getKV(k) { const r = await this.tx('kv', 'readonly', (s) => s.get(k)); return r ? r.v : undefined; },
   setKV(k, v) { return this.tx('kv', 'readwrite', (s) => s.put({ k, v })); },
+  replaceData(data) {
+    return new Promise((res, rej) => {
+      const t = this.db.transaction(STORES, 'readwrite');
+      STORES.forEach((n) => { const st = t.objectStore(n); st.clear(); (data[n] || []).forEach((o) => st.put(o)); });
+      t.oncomplete = res; t.onerror = () => rej(t.error);
+    });
+  },
   replaceAll(data) {
     return new Promise((res, rej) => {
       const names = [...STORES, 'kv'];
@@ -129,6 +136,8 @@ const S = {
   patients: [], cycles: [], sessions: [], consents: [],
   ui: { view: 'patients', patientId: null, tab: 'sedute', q: '', sort: 'az', payMonth: null, docTab: 'consentText' },
   locked: true,
+  archive: { loaded: false, name: '', createdAt: null }, // archivio sull'SSD: aperto in questa sessione?
+  archivePw: null, // password dell'archivio, solo in memoria
 };
 const DOC_DEFAULTS = { consentText: DEFAULT_CONSENT, privacyText: DEFAULT_PRIVACY, optionsText: DEFAULT_OPTIONS };
 const DOC_LABELS = { consentText: 'Consenso informato', privacyText: 'Informativa privacy', optionsText: 'Consensi facoltativi' };
@@ -365,7 +374,8 @@ function render() {
         <span class="small faint kbd-hint"><kbd>⌘K</kbd> cerca · <kbd>⌥N</kbd> paziente · <kbd>⌥S</kbd> seduta</span>
         <button class="btn icon" data-act="lock" title="Blocca (⌥L)" aria-label="Blocca">${ic('lock')}</button>
       </header>
-      ${due ? `<div class="banner">${ic('warn')}<span>${due}</span><button class="btn sm" data-act="backup">Fai il backup ora</button></div>` : ''}
+      ${due ? `<div class="banner">${ic('warn')}<span>${due}</span><button class="btn sm" data-act="backup">Archivia su SSD</button></div>`
+        : archiveClosed() ? `<div class="banner info">${ic('doc')}<span>Archivio sull'SSD non aperto: i pazienti archiviati non sono visibili.</span><button class="btn sm" data-act="restore">Apri archivio</button></div>` : ''}
       <div class="main" id="main"></div>
     </div>`;
   const main = $('#main');
@@ -373,12 +383,14 @@ function render() {
   else if (u.view === 'payments') renderPayments(main);
   else renderSettings(main);
 }
+const hasLocalData = () => S.patients.length + S.sessions.length + S.consents.length > 0;
+const archiveClosed = () => !!S.archive.name && !S.archive.loaded;
 function backupDue() {
-  if (!S.patients.length) return '';
+  if (!hasLocalData()) return '';
   const days = S.settings.backupDays || 7;
-  if (!S.settings.lastBackup) return 'Non hai ancora fatto un backup dei dati. Salvalo sul tuo SSD esterno.';
+  if (!S.settings.lastBackup) return 'I dati sono solo su questo iPad: archiviali sull\'SSD.';
   const age = Math.floor((Date.now() - new Date(S.settings.lastBackup)) / 86400000);
-  return age >= days ? `L'ultimo backup è di ${age} giorni fa (${fmtDate(S.settings.lastBackup)}).` : '';
+  return age >= days ? `Dati sull'iPad non archiviati da ${age} giorni (ultimo archivio ${fmtDate(S.settings.lastBackup)}).` : '';
 }
 
 /* ---------- Pazienti ---------- */
@@ -592,12 +604,12 @@ function tabAnamnesi(tab, p) {
 function tabConsent(tab, p) {
   const list = consentsOf(p.id);
   tab.innerHTML = `
-    <div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Il paziente legge il consenso e firma con Apple Pencil: l'app genera il PDF e lo conserva qui.</p>
+    <div class="row" style="margin-bottom:14px"><p class="muted grow" style="margin:0">Il paziente legge consenso e informativa e firma con Apple Pencil: i due PDF si salvano sull'SSD con il suo nome. Qui resta solo la data e le scelte facoltative.</p>
     <button class="btn primary" data-act="consent">${ic('pen')} Raccogli consenso</button></div>
     ${list.length ? `<div class="card" style="padding:6px 18px"><table class="t"><thead><tr><th>Data</th><th>Firmato da</th><th>Consensi facoltativi</th><th></th></tr></thead><tbody>
       ${list.map((c) => `<tr><td>${fmtDate(c.date)} <span class="faint small">${c.date.slice(11, 16)}</span></td><td>${esc(c.signer)}${c.role && c.role !== 'paziente' ? ` <span class="faint small">(${esc(c.role)})</span>` : ''}</td>
       <td>${(c.opts || []).map((o) => `<span class="chip ${o.ok ? 'ok' : 'danger'}" title="${esc(o.label)}">${esc(shortOpt(o.label))}: ${o.ok ? 'sì' : 'no'}</span>`).join(' ') || '<span class="faint">—</span>'}</td>
-      <td class="num"><button class="btn sm" data-act="consent-pdf" data-id="${c.id}">${ic('share', 18)} PDF</button> <button class="btn sm danger" data-act="consent-del" data-id="${c.id}" aria-label="Elimina">${ic('trash', 18)}</button></td></tr>`).join('')}
+      <td class="num">${c.text ? `<button class="btn sm" data-act="consent-pdf" data-id="${c.id}">${ic('share', 18)} PDF</button>` : '<span class="chip" title="I PDF firmati sono salvati sull\'SSD">PDF su SSD</span>'} <button class="btn sm danger" data-act="consent-del" data-id="${c.id}" aria-label="Elimina">${ic('trash', 18)}</button></td></tr>`).join('')}
     </tbody></table></div>` : '<div class="alert warn">' + ic('warn') + '<div>Nessun consenso firmato per questo paziente.</div></div>'}`;
 }
 
@@ -612,6 +624,16 @@ function shortOpt(label) {
 
 /* ---------- Azioni paziente ---------- */
 async function newPatientFlow() {
+  if (archiveClosed()) {
+    const choice = await modal({
+      title: 'Nuovo paziente',
+      html: '<p style="margin:0">L\'archivio sull\'SSD non è aperto. Se il paziente è già stato in studio, apri prima l\'archivio per ritrovare il suo storico ed evitare doppioni.</p>',
+      foot: '<button class="btn" data-cancel>Annulla</button><button class="btn" data-c="open">Apri archivio</button><button class="btn primary" data-c="new">È un paziente nuovo</button>',
+      onMount: ({ el, close }) => el.querySelector('.foot').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) close(b.dataset.c); }),
+    });
+    if (choice === 'open') { openArchiveFlow(); return; }
+    if (choice !== 'new') return;
+  }
   const v = await formDialog({
     title: 'Nuovo paziente',
     fields: [
@@ -991,10 +1013,26 @@ async function openConsent(p) {
         opts: optLabels.map((label, i) => ({ label, ok: choices[i] })),
         sig, pro: pro || null,
       };
-      await save('consents', c);
+      // I PDF vengono salvati solo sull'SSD; nell'app resta un promemoria senza testo né firme
+      const base = `${fullName(p)} - ${c.date.slice(0, 10)}`;
+      const files = [
+        new File([consentPDF(c, 'consent')], `Consenso informato - ${base}.pdf`, { type: 'application/pdf' }),
+        new File([consentPDF(c, 'privacy')], `Informativa privacy - ${base}.pdf`, { type: 'application/pdf' }),
+      ];
+      for (;;) {
+        const saved = await shareDialog({
+          title: 'Salva i documenti firmati',
+          html: `<p style="margin:0">Sono pronti due PDF:</p><ul style="margin:8px 0 0;padding-left:20px"><li>${esc(files[0].name)}</li><li>${esc(files[1].name)}</li></ul>
+            <p class="muted" style="margin:8px 0 0">Tocca <b>Salva sull'SSD</b>, poi <b>Salva in File</b> e scegli la cartella sull'SSD. I PDF non restano nell'app.</p>`,
+          files, cancel: 'Indietro',
+        });
+        if (saved) break;
+        const discard = await confirmDialog({ title: 'PDF non salvati', html: '<p>I documenti firmati non sono stati salvati sull\'SSD. Se esci ora andranno persi e il consenso andrà firmato di nuovo.</p>', ok: 'Esci senza salvare', danger: true });
+        if (discard) return;
+      }
+      await save('consents', { id: c.id, patientId: c.patientId, date: c.date, createdAt: c.createdAt, signer: c.signer, role: c.role, opts: c.opts, savedTo: 'ssd', files: files.map((f) => f.name) });
       close();
-      toast('Consenso firmato e salvato');
-      shareFile(consentPDF(c), `Consenso ${fullName(p)} ${c.date.slice(0, 10)}.pdf`, 'application/pdf');
+      toast('Consenso firmato e salvato sull\'SSD');
     }
   });
 }
@@ -1028,25 +1066,10 @@ function pdfBlocks(doc, text) {
     else doc.text(b.text, { after: 5 });
   });
 }
-function consentPDF(c) {
-  const doc = new PDF.Doc({ footer: `${c.privacy ? 'Consenso informato e informativa privacy' : 'Consenso informato'} firmati il ${fmtDate(c.date)} alle ${c.date.slice(11, 16)}` });
-  pdfHeader(doc, c.header);
-  doc.text(`Paziente: ${c.patientText}`, { size: 10.5, bold: true, after: 8 });
-  pdfBlocks(doc, c.text);
-  if (c.privacy) {
-    doc.newPage();
-    pdfHeader(doc, c.header);
-    doc.text(`Interessato: ${c.patientText}`, { size: 10.5, bold: true, after: 8 });
-    pdfBlocks(doc, c.privacy);
-  }
-  if (c.opts?.length) {
-    doc.space(8);
-    doc.text('Consensi facoltativi', { size: 11, bold: true, after: 3 });
-    c.opts.forEach((o) => doc.text(`${o.ok ? 'ACCONSENTO' : 'NON ACCONSENTO'} – ${o.label}`, { indent: 14, bullet: true, after: 3 }));
-  }
+function consentSigBlock(doc, c, note) {
   doc.space(10);
   doc.text(`Data: ${fmtDate(c.date)}`, { after: 2 });
-  if (c.privacy) doc.text('La firma vale per il consenso informato al trattamento e per la presa visione dell\'informativa privacy, con le scelte sopra indicate.', { size: 9, color: [0.35, 0.4, 0.38], after: 6 });
+  if (note) doc.text(note, { size: 9, color: [0.35, 0.4, 0.38], after: 6 });
   const boxW = (doc.w - 24) / 2, boxH = 92;
   doc.ensure(boxH + 40);
   const top = doc.y;
@@ -1064,6 +1087,31 @@ function consentPDF(c) {
   place(c.sig, doc.m.l);
   place(c.pro, doc.m.l + boxW + 24);
   doc.y = top - 16 - boxH - 10;
+}
+/* part: 'consent' (consenso informato), 'privacy' (informativa e consensi facoltativi) o nessuno (entrambi, vecchi consensi) */
+function consentPDF(c, part) {
+  const when = `${fmtDate(c.date)} alle ${c.date.slice(11, 16)}`;
+  const footer = part === 'consent' ? `Consenso informato firmato il ${when}` : part === 'privacy' ? `Informativa privacy firmata il ${when}`
+    : `${c.privacy ? 'Consenso informato e informativa privacy' : 'Consenso informato'} firmati il ${when}`;
+  const doc = new PDF.Doc({ footer });
+  if (part !== 'privacy') {
+    pdfHeader(doc, c.header);
+    doc.text(`Paziente: ${c.patientText}`, { size: 10.5, bold: true, after: 8 });
+    pdfBlocks(doc, c.text);
+    if (part === 'consent') { consentSigBlock(doc, c); return doc.output(); }
+  }
+  if (c.privacy) {
+    if (part !== 'privacy') doc.newPage();
+    pdfHeader(doc, c.header);
+    doc.text(`Interessato: ${c.patientText}`, { size: 10.5, bold: true, after: 8 });
+    pdfBlocks(doc, c.privacy);
+  }
+  if (c.opts?.length) {
+    doc.space(8);
+    doc.text('Consensi facoltativi', { size: 11, bold: true, after: 3 });
+    c.opts.forEach((o) => doc.text(`${o.ok ? 'ACCONSENTO' : 'NON ACCONSENTO'} – ${o.label}`, { indent: 14, bullet: true, after: 3 }));
+  }
+  consentSigBlock(doc, c, part === 'privacy' ? 'La firma attesta la presa visione dell\'informativa e le scelte sopra indicate.' : c.privacy ? 'La firma vale per il consenso informato al trattamento e per la presa visione dell\'informativa privacy, con le scelte sopra indicate.' : '');
   return doc.output();
 }
 
@@ -1242,19 +1290,20 @@ function renderSettings(main) {
       </div>
     </div>
 
-    <div class="card"><h2>Backup</h2>
-      <p class="muted">Il backup è un file cifrato con una password (AES-256). Su iPad: <b>Esegui backup</b> → <b>Salva in File</b> → scegli l'SSD SanDisk collegato via USB-C. Conserva la password: senza di essa il file non si apre.</p>
-      <dl class="kv" style="margin:0 0 14px"><dt>Ultimo backup</dt><dd>${st.lastBackup ? `${fmtDate(st.lastBackup)} alle ${new Date(st.lastBackup).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : 'mai'}</dd>
-        <dt>Dati</dt><dd>${S.patients.length} pazienti · ${S.sessions.length} sedute · ${S.consents.length} consensi</dd>
+    <div class="card"><h2>Archivio su SSD</h2>
+      <p class="muted">I dati restano sull'iPad finché lavori. Con <b>Archivia su SSD</b> vengono uniti all'archivio cifrato (AES-256) sul disco esterno, verificati e poi <b>cancellati dall'iPad</b>. Quando ti serve lo storico di un paziente usa <b>Apri archivio</b>. Su iPad il salvataggio passa da <b>Salva in File</b> → SSD SanDisk. Conserva la password: senza di essa l'archivio non si apre.</p>
+      <dl class="kv" style="margin:0 0 14px">
+        <dt>Sull'iPad ora</dt><dd>${S.patients.length} pazienti · ${S.sessions.length} sedute · ${S.consents.length} consensi</dd>
+        <dt>Archivio</dt><dd>${S.archive.name ? `${esc(S.archive.name)} · ${S.archive.loaded ? '<span class="chip ok">aperto</span>' : '<span class="chip">chiuso</span>'}` : 'nessuno ancora'}</dd>
+        <dt>Ultima archiviazione</dt><dd>${st.lastBackup ? `${fmtDate(st.lastBackup)} alle ${new Date(st.lastBackup).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}` : 'mai'}</dd>
         <dt>Spazio usato</dt><dd id="storageInfo">…</dd></dl>
       <div class="row wrap">
-        <button class="btn primary" data-act="backup">${ic('share')} Esegui backup</button>
-        <button class="btn" data-act="restore">Ripristina da backup</button>
+        <button class="btn primary" data-act="backup">${ic('share')} Archivia su SSD</button>
+        <button class="btn" data-act="restore">Apri archivio</button>
         <span class="grow"></span>
         <span class="muted">Promemoria ogni</span>
-        <div class="seg">${[3, 7, 14, 30].map((v) => `<button data-bd="${v}" class="${st.backupDays === v ? 'on' : ''}">${v} gg</button>`).join('')}</div>
+        <div class="seg">${[1, 3, 7, 14].map((v) => `<button data-bd="${v}" class="${st.backupDays === v ? 'on' : ''}">${v} gg</button>`).join('')}</div>
       </div>
-      <input type="file" id="restoreFile" accept=".json,.osteo,application/json" class="hidden">
     </div>
 
     <div class="card"><h2>Tastiera</h2>
@@ -1297,17 +1346,50 @@ async function proSignatureFlow() {
 }
 
 /* ---------- Condivisione file (Salva in File / AirDrop / stampa) ---------- */
-async function shareFile(blob, name, type) {
-  const file = new File([blob], name, { type });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return true; }
-    catch (e) { if (e.name === 'AbortError') return false; }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = name;
+function downloadFile(file) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a'); a.href = url; a.download = file.name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+/* Apre il foglio di condivisione di iPad (Salva in File, AirDrop…). Va chiamata direttamente da un tocco. */
+async function shareFiles(files) {
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  files.forEach(downloadFile);
   return true;
+}
+async function shareFile(blob, name, type) { return shareFiles([new File([blob], name, { type })]); }
+/* Finestra con il pulsante "Salva sull'SSD": il tocco sul pulsante apre la condivisione. true se salvato. */
+function shareDialog({ title, html, files, button = "Salva sull'SSD", cancel = 'Annulla' }) {
+  return modal({
+    title, html,
+    foot: `<button class="btn" data-cancel>${cancel}</button><button class="btn primary" data-share>${ic('share')} ${button}</button>`,
+    onMount: ({ el, close }) => el.querySelector('[data-share]').addEventListener('click', async () => {
+      if (await shareFiles(files)) close(true);
+      else toast('Salvataggio annullato: riprova', 2600);
+    }),
+  }).then((v) => v === true);
+}
+/* Finestra con il pulsante per scegliere un file (dall'SSD). Restituisce il File o null. */
+function pickFileDialog({ title, html, button = 'Scegli il file', accept = '.json,application/json' }) {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = accept; input.className = 'hidden';
+    document.body.appendChild(input);
+    let done = false;
+    const finish = (v) => { if (done) return; done = true; input.remove(); resolve(v); };
+    modal({
+      title, html,
+      foot: `<button class="btn" data-cancel>Annulla</button><button class="btn primary" data-pick>${ic('doc')} ${button}</button>`,
+      onMount: ({ el, close }) => {
+        el.querySelector('[data-pick]').addEventListener('click', () => input.click());
+        input.addEventListener('change', () => { const f = input.files[0]; if (f) { finish(f); close(true); } });
+      },
+    }).then(() => finish(null));
+  });
 }
 
 /* ---------- Cifratura backup ---------- */
@@ -1326,55 +1408,134 @@ async function decryptBackup(env, password) {
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.dec(env.iv) }, key, b64.dec(env.data));
   return JSON.parse(new TextDecoder().decode(plain));
 }
-async function backupFlow() {
-  flushPending();
-  const v = await formDialog({
-    title: 'Backup cifrato',
-    intro: '<p class="muted" style="margin:0">Scegli una password di almeno 8 caratteri e annotala in un posto sicuro: <b>senza password il backup non si può ripristinare</b>.</p>',
-    fields: [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }, { k: 'pw2', label: 'Ripeti password', type: 'password', required: true }],
-    ok: 'Crea backup',
-    validate: (v) => v.pw.length < 8 ? 'La password deve avere almeno 8 caratteri.' : v.pw !== v.pw2 ? 'Le password non coincidono.' : '',
+/* Unisce due insiemi di dati: per ogni elemento vince la versione modificata più di recente. */
+function mergeData(base, extra) {
+  const out = {};
+  STORES.forEach((n) => {
+    const map = new Map((base[n] || []).map((o) => [o.id, o]));
+    (extra[n] || []).forEach((o) => { const b = map.get(o.id); if (!b || (o.updatedAt || '') >= (b.updatedAt || '')) map.set(o.id, o); });
+    out[n] = [...map.values()];
   });
-  if (!v) return;
-  toast('Cifratura in corso…');
-  const payload = {
-    app: APP.name, version: APP.version, exportedAt: new Date().toISOString(),
-    settings: { ...S.settings, lastBackup: null },
-    patients: S.patients, cycles: S.cycles, sessions: S.sessions, consents: S.consents,
-  };
-  const text = await encryptBackup(payload, v.pw);
-  const d = new Date();
-  const name = `OsteoStudio-backup-${todayISO()}-${pad(d.getHours())}${pad(d.getMinutes())}.json`;
-  const ok = await shareFile(new Blob([text], { type: 'application/json' }), name, 'application/json');
-  if (ok) {
-    S.settings.lastBackup = new Date().toISOString(); await saveSettings();
-    render(); toast('Backup creato');
+  return out;
+}
+const localData = () => ({ patients: S.patients, cycles: S.cycles, sessions: S.sessions, consents: S.consents });
+const countsHTML = (d) => `<b>${(d.patients || []).length} pazienti</b>, ${(d.sessions || []).length} sedute e ${(d.consents || []).length} consensi`;
+async function setArchive(a) { S.archive = a; await DB.setKV('archive', a); }
+
+/* Legge e decifra un archivio scelto dall'utente. Restituisce {env, data, pw} oppure null. */
+async function readArchive(file, intro) {
+  let env;
+  try { env = JSON.parse(await file.text()); } catch { toast('File non valido'); return null; }
+  if (env.format !== 'osteostudio-backup') { toast('Questo file non è un archivio di OsteoStudio'); return null; }
+  for (;;) {
+    const v = await formDialog({
+      title: 'Password dell\'archivio',
+      intro: `<p class="muted" style="margin:0">${intro} Archivio del ${fmtDate(env.createdAt)}.</p>`,
+      fields: [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }],
+      ok: 'Apri',
+    });
+    if (!v) return null;
+    try { return { env, data: await decryptBackup(env, v.pw), pw: v.pw }; }
+    catch { toast('Password errata o file danneggiato', 3000); }
   }
 }
-async function restoreFlow(file) {
-  let env;
-  try { env = JSON.parse(await file.text()); } catch { toast('File non valido'); return; }
-  if (env.format !== 'osteostudio-backup') { toast('Questo file non è un backup di OsteoStudio 3'); return; }
-  let data = null;
-  const v = await formDialog({
-    title: 'Ripristina backup',
-    intro: `<p class="muted" style="margin:0">Backup del ${fmtDate(env.createdAt)}. Inserisci la password usata per crearlo.</p>`,
-    fields: [{ k: 'pw', label: 'Password del backup', type: 'password', required: true, autofocus: true }],
-    ok: 'Continua',
+
+async function openArchiveFlow() {
+  flushPending();
+  const file = await pickFileDialog({
+    title: 'Apri archivio',
+    html: '<p style="margin:0">Collega l\'SSD e scegli il file di archivio più recente (<b>OsteoStudio-archivio-…json</b>).</p>',
   });
-  if (!v) return;
-  try { data = await decryptBackup(env, v.pw); } catch { toast('Password errata o file danneggiato', 3200); return; }
-  const ok = await confirmDialog({
-    title: 'Sostituire i dati?',
-    html: `<p>Il backup contiene <b>${data.patients?.length || 0} pazienti</b>, ${data.sessions?.length || 0} sedute e ${data.consents?.length || 0} consensi.</p><p>Tutti i dati attuali su questo iPad verranno <b>sostituiti</b>. Il PIN resta quello attuale.</p>`,
-    ok: 'Ripristina', danger: true,
-  });
-  if (!ok) return;
-  const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}), lastBackup: env.createdAt };
-  await DB.replaceAll({ patients: data.patients, cycles: data.cycles, sessions: data.sessions, consents: data.consents, kv: { settings, pin: S.pin } });
+  if (!file) return;
+  const r = await readArchive(file, 'Inserisci la password usata per creare l\'archivio.');
+  if (!r) return;
+  const merged = mergeData(r.data, localData());
+  await DB.replaceData(merged);
+  // impostazioni: si tengono quelle dell'iPad; se l'iPad è nuovo si prendono dall'archivio
+  if (!S.settings.studioNome && r.data.settings) {
+    const { lastBackup, ...rest } = r.data.settings; // eslint-disable-line no-unused-vars
+    S.settings = { ...DEFAULT_SETTINGS, ...rest, lastBackup: S.settings.lastBackup };
+    await saveSettings();
+  }
+  S.archivePw = r.pw;
   await loadAll();
-  S.ui = { ...S.ui, view: 'patients', patientId: null };
-  render(); toast('Dati ripristinati');
+  await setArchive({ loaded: true, name: file.name, createdAt: r.env.createdAt });
+  S.ui = { ...S.ui, view: 'patients' };
+  render(); toast(`Archivio aperto: ${S.patients.length} pazienti`);
+}
+
+async function backupFlow() {
+  flushPending();
+  const local = localData();
+  if (!hasLocalData() && !S.archive.loaded) { toast('Sull\'iPad non ci sono dati da archiviare'); return; }
+  let base = { patients: [], cycles: [], sessions: [], consents: [] };
+  let pw = S.archive.loaded ? S.archivePw : null;
+
+  if (!S.archive.loaded) {
+    // Si uniscono i dati dell'iPad all'archivio già presente sull'SSD
+    const first = !S.archive.name;
+    const choice = await modal({
+      title: 'Archivia su SSD',
+      html: `<p style="margin:0">${first ? 'Se hai già un archivio sull\'SSD sceglilo: i dati dell\'iPad verranno aggiunti. Se è la prima volta, crea un nuovo archivio.' : 'Scegli sull\'SSD l\'archivio più recente: i dati dell\'iPad verranno aggiunti.'}</p>`,
+      foot: `<button class="btn" data-cancel>Annulla</button>${first ? '<button class="btn" data-c="new">Primo archivio</button>' : ''}<button class="btn primary" data-c="pick">${ic('doc')} Scegli l'archivio</button>`,
+      onMount: ({ el, close }) => el.querySelector('.foot').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) close(b.dataset.c); }),
+    });
+    if (!choice) return;
+    if (choice === 'pick') {
+      const file = await pickFileDialog({ title: 'Archivio esistente', html: '<p style="margin:0">Scegli il file <b>OsteoStudio-archivio-…json</b> più recente sull\'SSD.</p>' });
+      if (!file) return;
+      const r = await readArchive(file, 'Inserisci la password dell\'archivio.');
+      if (!r) return;
+      base = r.data; pw = r.pw;
+    }
+  }
+  if (!pw) {
+    const first = !S.archive.name;
+    const v = await formDialog({
+      title: first ? 'Password del nuovo archivio' : 'Password dell\'archivio',
+      intro: first ? '<p class="muted" style="margin:0">Almeno 8 caratteri. Annotala in un posto sicuro: <b>senza password l\'archivio non si può aprire</b>.</p>' : '<p class="muted" style="margin:0">Usa la stessa password dell\'archivio.</p>',
+      fields: first ? [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }, { k: 'pw2', label: 'Ripeti password', type: 'password', required: true }]
+        : [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }],
+      ok: 'Continua',
+      validate: (x) => x.pw.length < 8 ? 'La password deve avere almeno 8 caratteri.' : first && x.pw !== x.pw2 ? 'Le password non coincidono.' : '',
+    });
+    if (!v) return;
+    pw = v.pw;
+  }
+  const merged = S.archive.loaded ? local : mergeData(base, local);
+  toast('Cifratura in corso…');
+  const text = await encryptBackup({ app: APP.name, version: APP.version, exportedAt: new Date().toISOString(), settings: { ...S.settings, lastBackup: null }, ...merged }, pw);
+  const d = new Date();
+  const name = `OsteoStudio-archivio-${todayISO()}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
+  const file = new File([text], name, { type: 'application/json' });
+
+  const saved = await shareDialog({
+    title: 'Archivio pronto',
+    html: `<p style="margin:0">L'archivio contiene ${countsHTML(merged)}.</p><p class="muted" style="margin:8px 0 0">Tocca <b>Salva sull'SSD</b>, poi <b>Salva in File</b> e scegli l'SSD.</p>`,
+    files: [file],
+  });
+  if (!saved) { toast('Archiviazione annullata: i dati restano sull\'iPad', 3000); return; }
+
+  // Verifica: si rilegge il file salvato e si confronta byte per byte prima di cancellare
+  for (;;) {
+    const check = await pickFileDialog({
+      title: 'Verifica prima di cancellare',
+      html: `<p style="margin:0">Per sicurezza scegli il file appena salvato sull'SSD:<br><b>${esc(name)}</b></p><p class="muted" style="margin:8px 0 0">Se è identico, i dati verranno cancellati dall'iPad.</p>`,
+      button: 'Scegli il file salvato',
+    });
+    if (!check) { toast('Verifica annullata: i dati restano sull\'iPad', 3200); break; }
+    if ((await check.text()) !== text) { toast('Il file scelto non corrisponde all\'archivio appena creato. Riprova.', 3600); continue; }
+    await DB.replaceData({});
+    S.settings.lastBackup = new Date().toISOString(); await saveSettings();
+    await setArchive({ loaded: false, name, createdAt: new Date().toISOString() });
+    S.archivePw = null;
+    await loadAll();
+    S.ui = { ...S.ui, patientId: null };
+    render();
+    toast('Archiviato sull\'SSD e verificato: iPad svuotato', 3200);
+    return;
+  }
+  render();
 }
 
 /* =====================================================================
@@ -1450,13 +1611,13 @@ async function onClick(e) {
     case 'consent-pdf': { const c = S.consents.find((x) => x.id === d.id); if (c) shareFile(consentPDF(c), `Consenso ${fullName(patient(c.patientId))} ${c.date.slice(0, 10)}.pdf`, 'application/pdf'); break; }
     case 'consent-del': {
       const c = S.consents.find((x) => x.id === d.id);
-      if (c && await confirmDialog({ title: 'Elimina consenso', html: `<p>Eliminare il consenso firmato il ${fmtDate(c.date)}? Se ti serve, condividi prima il PDF.</p>`, ok: 'Elimina', danger: true })) { await remove('consents', c.id); renderDetail(); }
+      if (c && await confirmDialog({ title: 'Elimina consenso', html: `<p>Eliminare la registrazione del consenso firmato il ${fmtDate(c.date)}? ${c.text ? 'Se ti serve, condividi prima il PDF.' : 'I PDF sull\'SSD non vengono toccati.'}</p>`, ok: 'Elimina', danger: true })) { await remove('consents', c.id); renderDetail(); }
       break;
     }
     case 'export-patient': if (p) { flushPending(); shareFile(patientPDF(p), `Cartella ${fullName(p)} ${todayISO()}.pdf`, 'application/pdf'); } break;
     case 'csv': exportCSV(); break;
     case 'backup': backupFlow(); break;
-    case 'restore': { const f = $('#restoreFile'); f.value = ''; f.onchange = () => f.files[0] && restoreFlow(f.files[0]); f.click(); break; }
+    case 'restore': openArchiveFlow(); break;
     case 'change-pin': {
       const v = await formDialog({ title: 'Cambia PIN', fields: [{ k: 'old', label: 'PIN attuale', type: 'password', inputmode: 'numeric', required: true, autofocus: true }], ok: 'Avanti' });
       if (!v) break;
@@ -1532,6 +1693,7 @@ async function loadAll() {
   const [patients, cycles, sessions, consents, settings, pin] = await Promise.all([
     DB.all('patients'), DB.all('cycles'), DB.all('sessions'), DB.all('consents'), DB.getKV('settings'), DB.getKV('pin')]);
   Object.assign(S, { patients, cycles, sessions, consents, pin: pin || null });
+  S.archive = { loaded: false, name: '', createdAt: null, ...((await DB.getKV('archive')) || {}) };
   S.settings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
   if (!METHODS[S.settings.defaultMethod]) S.settings.defaultMethod = 'pos';
 }
