@@ -46,7 +46,7 @@ Quando ti serve lo storico di un paziente, scegli l'archivio più recente sull'S
 - Gli archivi cifrati creati con le versioni precedenti si aprono ancora: la password viene chiesta solo per quelli.
 
 **Consensi**
-Alla firma vengono creati due PDF, "Consenso informato – Cognome Nome – data" e "Informativa privacy – Cognome Nome – data", da salvare sull'SSD. Nell'app resta solo la data del consenso con le scelte facoltative.
+Alla firma vengono creati due PDF, "Cognome Nome - Consenso informato - data" e "Cognome Nome - Informativa privacy - data" (così nella cartella si ordinano per paziente), da salvare sull'SSD. Nell'app resta solo la data del consenso con le scelte facoltative.
 
 ## Scorciatoie da tastiera
 
