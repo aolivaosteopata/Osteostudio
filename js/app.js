@@ -1,7 +1,7 @@
 /* OsteoStudio 3 – gestionale osteopatico offline per iPad.
    Tutti i dati restano nel database locale (IndexedDB) del dispositivo. */
 'use strict';
-const APP = { name: 'OsteoStudio', version: '3.11.0', db: 'osteostudio3', dbVersion: 1 };
+const APP = { name: 'OsteoStudio', version: '3.12.0', db: 'osteostudio3', dbVersion: 1 };
 const STORES = ['patients', 'cycles', 'sessions', 'consents'];
 
 /* =====================================================================
@@ -1057,10 +1057,11 @@ async function openConsent(p) {
         sig, pro: pro || null,
       };
       // I PDF vengono salvati solo sull'SSD; nell'app resta un promemoria senza testo né firme
-      const base = `${fullName(p)} - ${c.date.slice(0, 10)}`;
+      // "Cognome Nome - Consenso informato - data.pdf": nella cartella i file si ordinano per paziente
+      const who = fullName(p).replace(/[\\/:*?"<>|]/g, '').trim(), day = c.date.slice(0, 10);
       const files = [
-        new File([consentPDF(c, 'consent')], `Consenso informato - ${base}.pdf`, { type: 'application/pdf' }),
-        new File([consentPDF(c, 'privacy')], `Informativa privacy - ${base}.pdf`, { type: 'application/pdf' }),
+        new File([consentPDF(c, 'consent')], `${who} - Consenso informato - ${day}.pdf`, { type: 'application/pdf' }),
+        new File([consentPDF(c, 'privacy')], `${who} - Informativa privacy - ${day}.pdf`, { type: 'application/pdf' }),
       ];
       for (;;) {
         const saved = await shareDialog({
