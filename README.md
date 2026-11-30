@@ -33,16 +33,17 @@ L'app funziona anche senza connessione. Quando la rete c'è, gli aggiornamenti s
 I dati restano sull'iPad mentre lavori. Quando li archivi vengono spostati sull'SSD e cancellati dall'iPad.
 
 **Archivia su SSD** (Impostazioni, oppure il pulsante nell'avviso in alto)
-1. Se l'archivio non è già aperto, scegli il file `OsteoStudio-archivio-…json` più recente sull'SSD: i dati dell'iPad vengono aggiunti. La prima volta scegli invece "Primo archivio".
+1. Se l'archivio non è già aperto, scegli il file `OsteoStudio-archivio-…json` più recente sull'SSD: i dati dell'iPad vengono aggiunti. La prima volta scegli invece "Crea il primo archivio".
 2. Tocca **Salva sull'SSD**, poi **Salva in File**, e scegli l'SSD.
-3. Per sicurezza scegli il file appena salvato: se è identico, i pazienti vengono cancellati dall'iPad. Impostazioni, testi e PIN restano.
+3. Conferma con **Sì, salvato: svuota l'iPad**. Pazienti, sedute e consensi vengono cancellati dall'iPad; impostazioni, testi e PIN restano. Se vuoi un controllo in più, **Verifica il file** confronta il file sull'SSD con quello appena creato.
 
 **Apri archivio**
-Quando ti serve lo storico di un paziente, scegli l'archivio più recente sull'SSD e inserisci la password. Gli eventuali dati nuovi presenti sull'iPad vengono uniti, non persi.
+Quando ti serve lo storico di un paziente, scegli l'archivio più recente sull'SSD. Gli eventuali dati nuovi presenti sull'iPad vengono uniti, non persi.
 
 **Note**
 - Ogni archiviazione crea un nuovo file datato: apri sempre il più recente. I file vecchi sono versioni precedenti e puoi eliminarli quando vuoi.
-- Conserva la password: **senza di essa l'archivio non si può aprire**.
+- L'archivio non ha una password propria: la protezione dei dati è la **cifratura dell'SSD**, che va tenuta sempre attiva.
+- Gli archivi cifrati creati con le versioni precedenti si aprono ancora: la password viene chiesta solo per quelli.
 
 **Consensi**
 Alla firma vengono creati due PDF, "Consenso informato – Cognome Nome – data" e "Informativa privacy – Cognome Nome – data", da salvare sull'SSD. Nell'app resta solo la data del consenso con le scelte facoltative.

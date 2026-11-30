@@ -321,3 +321,4 @@ html.signing,html.signing *{-webkit-user-select:none!important;user-select:none!
 .lock-box .brand{flex-direction:column;gap:12px}
 .lock-box .brand .mark{width:76px;height:76px;border-radius:20px;padding:6px}
 .banner.info{background:var(--accent-soft);color:var(--accent)}
+.modal .foot{flex-wrap:wrap}

@@ -1,7 +1,7 @@
 /* OsteoStudio 3 – gestionale osteopatico offline per iPad.
    Tutti i dati restano nel database locale (IndexedDB) del dispositivo. */
 'use strict';
-const APP = { name: 'OsteoStudio', version: '3.8.0', db: 'osteostudio3', dbVersion: 1 };
+const APP = { name: 'OsteoStudio', version: '3.9.0', db: 'osteostudio3', dbVersion: 1 };
 const STORES = ['patients', 'cycles', 'sessions', 'consents'];
 
 /* =====================================================================
@@ -137,7 +137,6 @@ const S = {
   ui: { view: 'patients', patientId: null, tab: 'sedute', q: '', sort: 'az', payMonth: null, docTab: 'consentText' },
   locked: true,
   archive: { loaded: false, name: '', createdAt: null }, // archivio sull'SSD: aperto in questa sessione?
-  archivePw: null, // password dell'archivio, solo in memoria
 };
 const DOC_DEFAULTS = { consentText: DEFAULT_CONSENT, privacyText: DEFAULT_PRIVACY, optionsText: DEFAULT_OPTIONS };
 const DOC_LABELS = { consentText: 'Consenso informato', privacyText: 'Informativa privacy', optionsText: 'Consensi facoltativi' };
@@ -284,7 +283,7 @@ function showLock(mode, opts = {}) {
     else if (b.hasAttribute('data-forgot')) {
       const ok = await confirmDialog({
         title: 'PIN dimenticato',
-        html: '<p>Il PIN non si può recuperare. L\'unica strada è <b>cancellare tutti i dati</b> da questo iPad e poi ripristinarli dall\'ultimo backup (ti servirà la password del backup).</p>',
+        html: '<p>Il PIN non si può recuperare. L\'unica strada è <b>cancellare tutti i dati</b> da questo iPad e poi riaprirli dall\'archivio sull\'SSD.</p>',
         ok: 'Cancella tutti i dati', danger: true,
       });
       if (ok && await confirmDialog({ title: 'Ultima conferma', html: '<p>Pazienti, sedute, consensi e pagamenti presenti su questo iPad verranno eliminati.</p>', ok: 'Elimina tutto', danger: true })) {
@@ -1291,7 +1290,7 @@ function renderSettings(main) {
     </div>
 
     <div class="card"><h2>Archivio su SSD</h2>
-      <p class="muted">I dati restano sull'iPad finché lavori. Con <b>Archivia su SSD</b> vengono uniti all'archivio cifrato (AES-256) sul disco esterno, verificati e poi <b>cancellati dall'iPad</b>. Quando ti serve lo storico di un paziente usa <b>Apri archivio</b>. Su iPad il salvataggio passa da <b>Salva in File</b> → SSD SanDisk. Conserva la password: senza di essa l'archivio non si apre.</p>
+      <p class="muted">I dati restano sull'iPad finché lavori. Con <b>Archivia su SSD</b> vengono uniti all'archivio sul disco esterno e poi <b>cancellati dall'iPad</b>. Quando ti serve lo storico di un paziente usa <b>Apri archivio</b>. Il salvataggio passa da <b>Salva in File</b> → SSD SanDisk. L'archivio non ha password propria: la protezione è la cifratura dell'SSD, che va tenuta sempre attiva.</p>
       <dl class="kv" style="margin:0 0 14px">
         <dt>Sull'iPad ora</dt><dd>${S.patients.length} pazienti · ${S.sessions.length} sedute · ${S.consents.length} consensi</dd>
         <dt>Archivio</dt><dd>${S.archive.name ? `${esc(S.archive.name)} · ${S.archive.loaded ? '<span class="chip ok">aperto</span>' : '<span class="chip">chiuso</span>'}` : 'nessuno ancora'}</dd>
@@ -1403,6 +1402,9 @@ async function encryptBackup(obj, password) {
   const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
   return JSON.stringify({ format: 'osteostudio-backup', version: 3, cipher: 'AES-256-GCM', kdf: 'PBKDF2-SHA256', iter, salt: b64.enc(salt), iv: b64.enc(iv), createdAt: new Date().toISOString(), data: b64.enc(data) });
 }
+function plainBackup(obj) {
+  return JSON.stringify({ format: 'osteostudio-backup', version: 4, encrypted: false, createdAt: new Date().toISOString(), data: obj });
+}
 async function decryptBackup(env, password) {
   const key = await deriveKey(password, b64.dec(env.salt), env.iter);
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64.dec(env.iv) }, key, b64.dec(env.data));
@@ -1423,19 +1425,22 @@ const countsHTML = (d) => `<b>${(d.patients || []).length} pazienti</b>, ${(d.se
 async function setArchive(a) { S.archive = a; await DB.setKV('archive', a); }
 
 /* Legge e decifra un archivio scelto dall'utente. Restituisce {env, data, pw} oppure null. */
-async function readArchive(file, intro) {
+/* Legge un archivio scelto dall'utente. Restituisce {env, data} oppure null.
+   La password viene chiesta solo per gli archivi cifrati creati con le versioni precedenti. */
+async function readArchive(file) {
   let env;
   try { env = JSON.parse(await file.text()); } catch { toast('File non valido'); return null; }
   if (env.format !== 'osteostudio-backup') { toast('Questo file non è un archivio di OsteoStudio'); return null; }
+  if (env.encrypted === false) return { env, data: env.data || {} };
   for (;;) {
     const v = await formDialog({
-      title: 'Password dell\'archivio',
-      intro: `<p class="muted" style="margin:0">${intro} Archivio del ${fmtDate(env.createdAt)}.</p>`,
+      title: 'Archivio con password',
+      intro: `<p class="muted" style="margin:0">Questo archivio del ${fmtDate(env.createdAt)} è stato creato con una versione precedente ed è protetto da password. Dalla prossima archiviazione non servirà più.</p>`,
       fields: [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }],
       ok: 'Apri',
     });
     if (!v) return null;
-    try { return { env, data: await decryptBackup(env, v.pw), pw: v.pw }; }
+    try { return { env, data: await decryptBackup(env, v.pw) }; }
     catch { toast('Password errata o file danneggiato', 3000); }
   }
 }
@@ -1447,7 +1452,7 @@ async function openArchiveFlow() {
     html: '<p style="margin:0">Collega l\'SSD e scegli il file di archivio più recente (<b>OsteoStudio-archivio-…json</b>).</p>',
   });
   if (!file) return;
-  const r = await readArchive(file, 'Inserisci la password usata per creare l\'archivio.');
+  const r = await readArchive(file);
   if (!r) return;
   const merged = mergeData(r.data, localData());
   await DB.replaceData(merged);
@@ -1457,7 +1462,6 @@ async function openArchiveFlow() {
     S.settings = { ...DEFAULT_SETTINGS, ...rest, lastBackup: S.settings.lastBackup };
     await saveSettings();
   }
-  S.archivePw = r.pw;
   await loadAll();
   await setArchive({ loaded: true, name: file.name, createdAt: r.env.createdAt });
   S.ui = { ...S.ui, view: 'patients' };
@@ -1469,42 +1473,37 @@ async function backupFlow() {
   const local = localData();
   if (!hasLocalData() && !S.archive.loaded) { toast('Sull\'iPad non ci sono dati da archiviare'); return; }
   let base = { patients: [], cycles: [], sessions: [], consents: [] };
-  let pw = S.archive.loaded ? S.archivePw : null;
 
-  if (!S.archive.loaded) {
-    // Si uniscono i dati dell'iPad all'archivio già presente sull'SSD
-    const first = !S.archive.name;
+  if (!S.archive.loaded && S.archive.name) {
+    // Archivio chiuso: i dati dell'iPad si aggiungono a quello già presente sull'SSD
+    const file = await pickFileDialog({
+      title: 'Archivia su SSD',
+      html: '<p style="margin:0">Scegli sull\'SSD l\'archivio più recente (<b>OsteoStudio-archivio-…json</b>): i dati dell\'iPad verranno aggiunti.</p>',
+      button: 'Scegli l\'archivio',
+    });
+    if (!file) return;
+    const r = await readArchive(file);
+    if (!r) return;
+    base = r.data;
+  } else if (!S.archive.loaded) {
+    // Mai archiviato da questo iPad: primo archivio o archivio già esistente sull'SSD
     const choice = await modal({
       title: 'Archivia su SSD',
-      html: `<p style="margin:0">${first ? 'Se hai già un archivio sull\'SSD sceglilo: i dati dell\'iPad verranno aggiunti. Se è la prima volta, crea un nuovo archivio.' : 'Scegli sull\'SSD l\'archivio più recente: i dati dell\'iPad verranno aggiunti.'}</p>`,
-      foot: `<button class="btn" data-cancel>Annulla</button>${first ? '<button class="btn" data-c="new">Primo archivio</button>' : ''}<button class="btn primary" data-c="pick">${ic('doc')} Scegli l'archivio</button>`,
+      html: '<p style="margin:0">Hai già un archivio di OsteoStudio sull\'SSD? Sceglilo e i dati dell\'iPad verranno aggiunti. Altrimenti crea il primo archivio.</p>',
+      foot: `<button class="btn" data-cancel>Annulla</button><button class="btn" data-c="pick">${ic('doc')} Ho già un archivio</button><button class="btn primary" data-c="new">Crea il primo archivio</button>`,
       onMount: ({ el, close }) => el.querySelector('.foot').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) close(b.dataset.c); }),
     });
     if (!choice) return;
     if (choice === 'pick') {
       const file = await pickFileDialog({ title: 'Archivio esistente', html: '<p style="margin:0">Scegli il file <b>OsteoStudio-archivio-…json</b> più recente sull\'SSD.</p>' });
       if (!file) return;
-      const r = await readArchive(file, 'Inserisci la password dell\'archivio.');
+      const r = await readArchive(file);
       if (!r) return;
-      base = r.data; pw = r.pw;
+      base = r.data;
     }
   }
-  if (!pw) {
-    const first = !S.archive.name;
-    const v = await formDialog({
-      title: first ? 'Password del nuovo archivio' : 'Password dell\'archivio',
-      intro: first ? '<p class="muted" style="margin:0">Almeno 8 caratteri. Annotala in un posto sicuro: <b>senza password l\'archivio non si può aprire</b>.</p>' : '<p class="muted" style="margin:0">Usa la stessa password dell\'archivio.</p>',
-      fields: first ? [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }, { k: 'pw2', label: 'Ripeti password', type: 'password', required: true }]
-        : [{ k: 'pw', label: 'Password', type: 'password', required: true, autofocus: true }],
-      ok: 'Continua',
-      validate: (x) => x.pw.length < 8 ? 'La password deve avere almeno 8 caratteri.' : first && x.pw !== x.pw2 ? 'Le password non coincidono.' : '',
-    });
-    if (!v) return;
-    pw = v.pw;
-  }
   const merged = S.archive.loaded ? local : mergeData(base, local);
-  toast('Cifratura in corso…');
-  const text = await encryptBackup({ app: APP.name, version: APP.version, exportedAt: new Date().toISOString(), settings: { ...S.settings, lastBackup: null }, ...merged }, pw);
+  const text = plainBackup({ app: APP.name, version: APP.version, exportedAt: new Date().toISOString(), settings: { ...S.settings, lastBackup: null }, ...merged });
   const d = new Date();
   const name = `OsteoStudio-archivio-${todayISO()}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`;
   const file = new File([text], name, { type: 'application/json' });
@@ -1516,26 +1515,33 @@ async function backupFlow() {
   });
   if (!saved) { toast('Archiviazione annullata: i dati restano sull\'iPad', 3000); return; }
 
-  // Verifica: si rilegge il file salvato e si confronta byte per byte prima di cancellare
+  // Conferma con un tocco; la verifica del file è facoltativa
   for (;;) {
-    const check = await pickFileDialog({
-      title: 'Verifica prima di cancellare',
-      html: `<p style="margin:0">Per sicurezza scegli il file appena salvato sull'SSD:<br><b>${esc(name)}</b></p><p class="muted" style="margin:8px 0 0">Se è identico, i dati verranno cancellati dall'iPad.</p>`,
-      button: 'Scegli il file salvato',
+    const answer = await modal({
+      title: 'Archivio salvato?',
+      html: `<p style="margin:0">Controlla che sull'SSD ci sia <b>${esc(name)}</b>. Confermando, pazienti, sedute e consensi verranno cancellati dall'iPad.</p>`,
+      foot: `<button class="btn" data-c="keep">Tieni i dati sull'iPad</button><button class="btn" data-c="verify">${ic('doc')} Verifica il file</button><button class="btn primary" data-c="wipe">${ic('check')} Sì, salvato: svuota l'iPad</button>`,
+      onMount: ({ el, close }) => el.querySelector('.foot').addEventListener('click', (e) => { const b = e.target.closest('[data-c]'); if (b) close(b.dataset.c); }),
     });
-    if (!check) { toast('Verifica annullata: i dati restano sull\'iPad', 3200); break; }
-    if ((await check.text()) !== text) { toast('Il file scelto non corrisponde all\'archivio appena creato. Riprova.', 3600); continue; }
+    if (answer === 'verify') {
+      const check = await pickFileDialog({ title: 'Verifica il file', html: `<p style="margin:0">Scegli sull'SSD il file <b>${esc(name)}</b>.</p>`, button: 'Scegli il file salvato' });
+      if (!check) continue;
+      if ((await check.text()) !== text) { toast('Il file scelto non corrisponde all\'archivio appena creato.', 3600); continue; }
+      toast('File verificato');
+    } else if (answer !== 'wipe') {
+      toast('I dati restano sull\'iPad', 2600);
+      render();
+      return;
+    }
     await DB.replaceData({});
     S.settings.lastBackup = new Date().toISOString(); await saveSettings();
     await setArchive({ loaded: false, name, createdAt: new Date().toISOString() });
-    S.archivePw = null;
     await loadAll();
     S.ui = { ...S.ui, patientId: null };
     render();
-    toast('Archiviato sull\'SSD e verificato: iPad svuotato', 3200);
+    toast('Archiviato sull\'SSD: iPad svuotato', 3000);
     return;
   }
-  render();
 }
 
 /* =====================================================================
