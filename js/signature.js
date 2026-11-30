@@ -5,6 +5,7 @@
      spostata di almeno ~2 px: i micro-movimenti del sensore non diventano spigoli.
    - Curva: Bézier quadratiche sui punti medi (ogni punto fa da "guida"), quindi le curve
      escono tonde anche con pochi punti, senza il ritardo di un filtro.
+   - Pulizia: punti guida levigati con i vicini; uncini di attacco e stacco eliminati.
    - Inchiostro: forma unica a spessore variabile (cerchi e raccordi orientati, regola nonzero).
    - Sfera: spessore dalla pressione e dalla velocità. Stilografica: spessore dalla direzione
      rispetto al pennino, che segue la rotazione della Pencil (azimuthAngle).
@@ -15,7 +16,8 @@ const SignaturePad = (() => {
   const PENS = { ballpoint: 'Sfera', fountain: 'Stilografica' };
   const SIZES = { fine: 2.0, medium: 2.8, bold: 3.8 }; // spessore di base in px CSS
   const SIZE_LABELS = { fine: 'Fine', medium: 'Media', bold: 'Spessa' };
-  const MIN_DIST = 2.2;                                 // px CSS fra due punti tenuti
+  const MIN_DIST = 2.4;                                 // px CSS fra due punti tenuti
+  const HOOK_LEN = 8, HOOK_ANGLE = 45 * Math.PI / 180;  // uncini di attacco/stacco da eliminare
   const PREF_KEY = 'osteostudio.signpen';
   const loadPref = () => { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch { return {}; } };
   const savePref = (v) => { try { localStorage.setItem(PREF_KEY, JSON.stringify(v)); } catch { /* opzionale */ } };
@@ -41,17 +43,24 @@ const SignaturePad = (() => {
     const b = Math.min(1, 0.45 + 0.55 * (total - d) / T);
     return Math.min(a, b);
   }
+  /* Punto guida i levigato con i vicini: toglie le gobbe dei punti imprecisi senza cambiare la forma. */
+  function sp(s, i) {
+    const P = s.pts, n = P.length, a = P[i];
+    if (i <= 0 || i >= n - 1) return a;
+    const b = P[i - 1], c = P[i + 1];
+    return { ...a, x: (b.x + 2 * a.x + c.x) / 4, y: (b.y + 2 * a.y + c.y) / 4 };
+  }
   const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, p: (a.p + b.p) / 2, v: (a.v + b.v) / 2, d: (a.d + b.d) / 2, pen: b.pen, az: b.az != null ? b.az : a.az });
   /* Pezzo k della curva:
      k = 0          → dal primo punto al primo punto medio (retta)
      1 ≤ k ≤ n-2    → Bézier quadratica dal medio (k-1,k) al medio (k,k+1), guida il punto k
      k = n-1        → dall'ultimo punto medio all'ultimo punto (solo a tratto finito) */
   function piece(s, k) {
-    const P = s.pts, n = P.length;
+    const n = s.pts.length, S = (i) => sp(s, i);
     let A, C, B;
-    if (k === 0) { A = P[0]; B = mid(P[0], P[1]); }
-    else if (k <= n - 2) { A = mid(P[k - 1], P[k]); C = P[k]; B = mid(P[k], P[k + 1]); }
-    else { A = mid(P[n - 2], P[n - 1]); B = P[n - 1]; }
+    if (k === 0) { A = S(0); B = mid(S(0), S(1)); }
+    else if (k <= n - 2) { A = mid(S(k - 1), S(k)); C = S(k); B = mid(S(k), S(k + 1)); }
+    else { A = mid(S(n - 2), S(n - 1)); B = S(n - 1); }
     if (!C) C = mid(A, B);
     const len = Math.hypot(C.x - A.x, C.y - A.y) + Math.hypot(B.x - C.x, B.y - C.y);
     const steps = Math.max(1, Math.ceil(len / 0.5));
@@ -84,7 +93,7 @@ const SignaturePad = (() => {
     return { x: a.x, y: a.y, r: radius(s, a, Math.atan2(b.y - a.y, b.x - a.x)) * (s.pts.length > 1 ? taper(s, 0) : 1) };
   }
   /* Pezzi disponibili: a tratto in corso fino a n-2, a tratto finito fino a n-1. */
-  const piecesAvailable = (s) => (s.pts.length < 2 ? 0 : s.done ? s.pts.length : s.pts.length - 1);
+  const piecesAvailable = (s) => (s.pts.length < 2 ? 0 : s.done ? s.pts.length : Math.max(0, s.pts.length - 2));
   function strokePath(s, from, to, prev) {
     const path = new Path2D();
     if (!prev) { prev = firstSample(s); addDisc(path, prev.x, prev.y, prev.r); }
@@ -96,6 +105,26 @@ const SignaturePad = (() => {
   function drawStroke(ctx, s) {
     ctx.fillStyle = INK;
     ctx.fill(strokePath(s, 0, piecesAvailable(s), null).path, 'nonzero');
+  }
+
+  /* Uncino: primo/ultimo pezzetto corto che va in direzione diversa dal resto del tratto. */
+  function removeHooks(s) {
+    const P = s.pts;
+    const ang = (a, b, c, d) => {
+      const ux = b.x - a.x, uy = b.y - a.y, vx = d.x - c.x, vy = d.y - c.y;
+      const l = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+      return l ? Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / l))) : 0;
+    };
+    for (let k = 0; k < 2 && P.length >= 4; k++) {          // fino a due punti all'attacco
+      if (Math.hypot(P[1].x - P[0].x, P[1].y - P[0].y) < HOOK_LEN && ang(P[0], P[1], P[1], P[3]) > HOOK_ANGLE) {
+        const d0 = P[1].d; P.shift(); P.forEach((q) => { q.d -= d0; });
+      } else break;
+    }
+    for (let k = 0; k < 2 && P.length >= 4; k++) {          // fino a due punti allo stacco
+      const n = P.length;
+      if (Math.hypot(P[n - 1].x - P[n - 2].x, P[n - 1].y - P[n - 2].y) < HOOK_LEN && ang(P[n - 4], P[n - 2], P[n - 2], P[n - 1]) > HOOK_ANGLE) P.pop();
+      else break;
+    }
   }
 
   function open({ title = 'Firma', subtitle = '' } = {}) {
@@ -199,8 +228,7 @@ const SignaturePad = (() => {
       const end = (e) => {
         if (!cur || e.pointerId !== activeId) return;
         activeId = null;
-        // il tratto arriva fino all'ultima posizione reale della punta (senza il punto di sollevamento)
-        if (cur.raw) addPoint({ clientX: cur.raw.x, clientY: cur.raw.y, pointerType: cur.raw.pen ? 'pen' : 'mouse', pressure: cur.raw.p, azimuthAngle: cur.raw.az, timeStamp: cur.raw.t }, { left: 0, top: 0 }, true);
+        removeHooks(cur);
         cur.done = true;
         delete cur.raw;
         strokes.push(cur); cur = null; curPrev = null;
