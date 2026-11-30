@@ -1,7 +1,7 @@
 /* OsteoStudio 3 – gestionale osteopatico offline per iPad.
    Tutti i dati restano nel database locale (IndexedDB) del dispositivo. */
 'use strict';
-const APP = { name: 'OsteoStudio', version: '3.9.0', db: 'osteostudio3', dbVersion: 1 };
+const APP = { name: 'OsteoStudio', version: '3.10.0', db: 'osteostudio3', dbVersion: 1 };
 const STORES = ['patients', 'cycles', 'sessions', 'consents'];
 
 /* =====================================================================
@@ -492,6 +492,7 @@ function renderDetailHead() {
         </div>
       </div>
       <div class="acts">
+        <button class="btn icon danger" data-act="delete-patient" title="Elimina paziente" aria-label="Elimina paziente">${ic('trash')}</button>
         <button class="btn" data-act="export-patient" title="Esporta cartella in PDF">${ic('doc')} PDF</button>
         <button class="btn primary" data-act="new-session">${ic('plus', 18)} Nuova seduta</button>
       </div>
@@ -1603,7 +1604,16 @@ async function onClick(e) {
     case 'delete-patient': {
       if (!p) break;
       const n = sessionsOf(p.id).length;
-      if (await confirmDialog({ title: 'Elimina paziente', html: `<p>Eliminare <b>${esc(displayName(p))}</b> con ${n} sedute, cicli, consensi e pagamenti? L'operazione non si può annullare.</p>`, ok: 'Elimina definitivamente', danger: true })) {
+      const archNote = S.archive.loaded
+        ? 'Verrà tolto anche dall\'archivio sull\'SSD alla prossima archiviazione.'
+        : S.archive.name ? 'L\'archivio sull\'SSD non è aperto: se il paziente è anche lì, apri prima l\'archivio, altrimenti ricomparirà alla prossima apertura.' : '';
+      if (await confirmDialog({
+        title: 'Elimina paziente',
+        html: `<p>Eliminare <b>${esc(displayName(p))}</b> con ${nSed(n)}, cicli, consensi e pagamenti? L'operazione non si può annullare.</p>
+          ${archNote ? `<p class="muted" style="margin:0">${archNote}</p>` : ''}
+          <p class="muted" style="margin:0">I PDF dei consensi già salvati sull'SSD non vengono toccati.</p>`,
+        ok: 'Elimina definitivamente', danger: true,
+      })) {
         for (const s of S.sessions.filter((x) => x.patientId === p.id)) await remove('sessions', s.id);
         for (const c of S.cycles.filter((x) => x.patientId === p.id)) await remove('cycles', c.id);
         for (const c of S.consents.filter((x) => x.patientId === p.id)) await remove('consents', c.id);
