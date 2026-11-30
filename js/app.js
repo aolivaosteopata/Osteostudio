@@ -1,7 +1,7 @@
 /* OsteoStudio 3 – gestionale osteopatico offline per iPad.
    Tutti i dati restano nel database locale (IndexedDB) del dispositivo. */
 'use strict';
-const APP = { name: 'OsteoStudio', version: '3.10.0', db: 'osteostudio3', dbVersion: 1 };
+const APP = { name: 'OsteoStudio', version: '3.11.0', db: 'osteostudio3', dbVersion: 1 };
 const STORES = ['patients', 'cycles', 'sessions', 'consents'];
 
 /* =====================================================================
@@ -879,12 +879,33 @@ function openSession(sid, isNew = false) {
 /* =====================================================================
    Consenso informato con firma
    ===================================================================== */
-function consentVars(p, signer, role) {
+/* Verifica un codice fiscale italiano (persona fisica, anche omocodico) oppure numerico a 11 cifre. */
+function validCF(cf) {
+  cf = String(cf || '').toUpperCase().replace(/\s/g, '');
+  if (/^\d{11}$/.test(cf)) return true;
+  if (!/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-EHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(cf)) return false;
+  const odd = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+  const val = (ch) => (ch >= '0' && ch <= '9' ? ch.charCodeAt(0) - 48 : ch.charCodeAt(0) - 65);
+  let sum = 0;
+  for (let i = 0; i < 15; i++) { const v = val(cf[i]); sum += i % 2 === 0 ? odd[v] : v; }
+  return String.fromCharCode(65 + (sum % 26)) === cf[15];
+}
+const normCF = (cf) => String(cf || '').toUpperCase().replace(/\s/g, '');
+/* "Mario Rossi, nato/a a Milano il 12/05/1980, C.F. RSSMRA80E12F205X" */
+function patientIdentity(p) {
+  const bits = [displayName(p)];
+  if (p.luogoNascita || p.dataNascita) bits.push(`nato/a${p.luogoNascita ? ' a ' + p.luogoNascita : ''}${p.dataNascita ? ' il ' + fmtDate(p.dataNascita) : ''}`);
+  if (p.cf) bits.push(`C.F. ${normCF(p.cf)}`);
+  return bits.join(', ');
+}
+function consentVars(p, signer, role, signerCf) {
   const st = S.settings;
   const pname = displayName(p);
+  const ident = patientIdentity(p);
   return {
     paziente: pname,
-    dichiarante: role === 'paziente' || !role ? signer || pname : `${signer}, in qualità di ${role} di ${pname},`,
+    paziente_dati: ident,
+    dichiarante: role === 'paziente' || !role ? `${ident},` : `${signer}${signerCf ? `, C.F. ${normCF(signerCf)}` : ''}, in qualità di ${role} di ${ident},`,
     professionista: st.studioNome, titolo: st.studioTitolo, data: fmtDate(todayISO()),
     albo: st.studioAlbo, piva: st.studioPiva, indirizzo_studio: st.studioIndirizzo,
     telefono_studio: st.studioTelefono, email_studio: st.studioEmail,
@@ -902,7 +923,7 @@ function consentBodyHTML(text) {
 function patientLine(p) {
   const bits = [`<b>${esc(displayName(p))}</b>`];
   if (p.dataNascita) bits.push(`nato/a${p.luogoNascita ? ' a ' + esc(p.luogoNascita) : ''} il ${fmtDate(p.dataNascita)}`);
-  if (p.cf) bits.push(`C.F. ${esc(p.cf)}`);
+  if (p.cf) bits.push(`C.F. ${esc(normCF(p.cf))}`);
   if (p.telefono) bits.push(`tel. ${esc(p.telefono)}`);
   if (p.medico) bits.push(`medico curante ${esc(p.medico)}`);
   return bits.join(' · ');
@@ -917,6 +938,22 @@ async function openConsent(p) {
   const missing = [['studioAlbo', 'iscrizione all\'albo'], ['studioIndirizzo', 'indirizzo dello studio'], ['studioTelefono', 'telefono'], ['studioEmail', 'email']]
     .filter(([k]) => !S.settings[k]).map(([, l]) => l);
   if (missing.length && !(await confirmDialog({ title: 'Dati dello studio incompleti', html: `<p>Nel testo resteranno degli spazi vuoti perché mancano: <b>${missing.join(', ')}</b>. Puoi completarli in Impostazioni → Studio.</p>`, ok: 'Continua comunque' }))) return;
+  if (!p.dataNascita || !p.luogoNascita || !validCF(p.cf)) {
+    const v = await formDialog({
+      title: 'Dati del paziente per il consenso',
+      intro: '<p class="muted" style="margin:0">Il consenso e l\'informativa riportano data e luogo di nascita e codice fiscale del paziente. Completa i dati mancanti: verranno salvati anche nell\'anagrafica.</p>',
+      fields: [
+        { k: 'dataNascita', label: 'Data di nascita', type: 'date', value: p.dataNascita, required: true, autofocus: !p.dataNascita },
+        { k: 'luogoNascita', label: 'Luogo di nascita', value: p.luogoNascita, required: true, autofocus: !!p.dataNascita && !p.luogoNascita, placeholder: 'Comune (provincia) o Stato estero' },
+        { k: 'cf', label: 'Codice fiscale', value: p.cf, required: true, span: 2, autofocus: !!p.dataNascita && !!p.luogoNascita },
+      ],
+      ok: 'Continua',
+      validate: (x) => (validCF(x.cf) ? '' : 'Codice fiscale non valido: controlla le 16 lettere e cifre.'),
+    });
+    if (!v) return;
+    Object.assign(p, { dataNascita: v.dataNascita, luogoNascita: v.luogoNascita, cf: normCF(v.cf) });
+    await save('patients', p);
+  }
   const minor = (ageOf(p.dataNascita) ?? 99) < 18;
   const optLabels = Consent.options(docText('optionsText'));
   const choices = optLabels.map(() => null);
@@ -924,6 +961,7 @@ async function openConsent(p) {
   el.className = 'full';
   let role = minor ? 'genitore' : 'paziente';
   let signer = minor ? '' : displayName(p);
+  let signerCf = '';
   const st = S.settings;
   el.innerHTML = `
     <div class="full-bar">
@@ -939,6 +977,7 @@ async function openConsent(p) {
           <label class="field"><span>Chi firma</span><div class="seg" data-role>
             ${['paziente', 'genitore', 'tutore'].map((r) => `<button data-r="${r}" class="${r === role ? 'on' : ''}">${r[0].toUpperCase() + r.slice(1)}</button>`).join('')}</div></label>
           <label class="field"><span>Nome e cognome di chi firma</span><input class="input" data-signer value="${esc(signer)}" ${role === 'paziente' ? 'readonly' : ''}></label>
+          <label class="field span2 ${role === 'paziente' ? 'hidden' : ''}" data-cfwrap><span>Codice fiscale di chi firma</span><input class="input" data-signercf autocapitalize="characters" spellcheck="false" autocomplete="off"></label>
         </div>
         <div data-text></div>
         <hr class="docsep">
@@ -956,7 +995,7 @@ async function openConsent(p) {
     </div>`;
   const textBox = $('[data-text]', el);
   const paint = () => {
-    const vars = consentVars(p, signer, role);
+    const vars = consentVars(p, signer, role, signerCf);
     textBox.innerHTML = consentBodyHTML(Consent.fill(consentText(), vars));
     $('[data-privacy]', el).innerHTML = consentBodyHTML(Consent.fill(docText('privacyText'), vars));
     $('[data-signame]', el).textContent = signer || 'chi firma';
@@ -976,6 +1015,7 @@ async function openConsent(p) {
   document.addEventListener('keydown', onKey);
   current = { el, close };
   $('[data-signer]', el).addEventListener('input', (e) => { signer = e.target.value.trim(); paint(); });
+  $('[data-signercf]', el).addEventListener('input', (e) => { signerCf = normCF(e.target.value); paint(); });
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.r) {
@@ -984,6 +1024,7 @@ async function openConsent(p) {
       const inp = $('[data-signer]', el);
       inp.readOnly = role === 'paziente';
       if (role === 'paziente') { signer = displayName(p); inp.value = signer; } else if (signer === displayName(p)) { signer = ''; inp.value = ''; inp.focus(); }
+      $('[data-cfwrap]', el).classList.toggle('hidden', role === 'paziente');
       paint();
     } else if (b.dataset.sign) {
       const k = b.dataset.sign;
@@ -999,6 +1040,7 @@ async function openConsent(p) {
     } else if (b.dataset.x === 'close') close();
     else if (b.dataset.x === 'sign') {
       if (!signer) { toast('Indica il nome di chi firma'); $('[data-signer]', el).focus(); return; }
+      if (role !== 'paziente' && !validCF(signerCf)) { toast('Indica un codice fiscale valido per chi firma', 3000); $('[data-signercf]', el).focus(); return; }
       const miss = choices.indexOf(null);
       if (miss >= 0) { toast('Indica Acconsento o Non acconsento per ogni consenso facoltativo', 3000); $$('.optrow', el)[miss].scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
       if (!signs.sig) { toast('Manca la firma del paziente'); $('[data-slot="sig"]', el).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
@@ -1008,8 +1050,9 @@ async function openConsent(p) {
         signer, role,
         header: { nome: st.studioNome, titolo: st.studioTitolo, piva: st.studioPiva },
         patientText: patientLine(p).replace(/<[^>]+>/g, ''),
-        text: Consent.fill(consentText(), consentVars(p, signer, role)),
-        privacy: Consent.fill(docText('privacyText'), consentVars(p, signer, role)),
+        signerCf: role === 'paziente' ? '' : signerCf,
+        text: Consent.fill(consentText(), consentVars(p, signer, role, signerCf)),
+        privacy: Consent.fill(docText('privacyText'), consentVars(p, signer, role, signerCf)),
         opts: optLabels.map((label, i) => ({ label, ok: choices[i] })),
         sig, pro: pro || null,
       };
@@ -1030,7 +1073,7 @@ async function openConsent(p) {
         const discard = await confirmDialog({ title: 'PDF non salvati', html: '<p>I documenti firmati non sono stati salvati sull\'SSD. Se esci ora andranno persi e il consenso andrà firmato di nuovo.</p>', ok: 'Esci senza salvare', danger: true });
         if (discard) return;
       }
-      await save('consents', { id: c.id, patientId: c.patientId, date: c.date, createdAt: c.createdAt, signer: c.signer, role: c.role, opts: c.opts, savedTo: 'ssd', files: files.map((f) => f.name) });
+      await save('consents', { id: c.id, patientId: c.patientId, date: c.date, createdAt: c.createdAt, signer: c.signer, signerCf: c.signerCf, role: c.role, opts: c.opts, savedTo: 'ssd', files: files.map((f) => f.name) });
       close();
       toast('Consenso firmato e salvato sull\'SSD');
     }
@@ -1074,7 +1117,7 @@ function consentSigBlock(doc, c, note) {
   doc.ensure(boxH + 40);
   const top = doc.y;
   const lbl = (x, s) => doc.raw(x, top - 10, PDF.encode(s), 9, false, [0.35, 0.4, 0.38]);
-  lbl(doc.m.l, `Firma di ${c.signer}${c.role && c.role !== 'paziente' ? ` (${c.role})` : ''}`);
+  lbl(doc.m.l, `Firma di ${c.signer}${c.role && c.role !== 'paziente' ? ` (${c.role}${c.signerCf ? `, C.F. ${c.signerCf}` : ''})` : ''}`);
   lbl(doc.m.l + boxW + 24, `Firma del professionista – ${c.header.nome}`);
   const place = (img, x) => {
     doc.strokeRect(x, top - 16, boxW, boxH);
@@ -1665,7 +1708,7 @@ async function onClick(e) {
     case 'consent-preview': {
       flushPending();
       const st = S.settings;
-      const demo = { nome: 'Mario', cognome: 'Rossi', dataNascita: '1980-05-12', luogoNascita: 'Milano', cf: 'RSSMRA80E12F205X' };
+      const demo = { nome: 'Mario', cognome: 'Rossi', dataNascita: '1980-05-12', luogoNascita: 'Milano (MI)', cf: 'RSSMRA80E12F205L' };
       const c = { date: localDateTime(), signer: 'Mario Rossi', role: 'paziente', header: { nome: st.studioNome || 'Nome dello studio', titolo: st.studioTitolo, piva: st.studioPiva },
         patientText: patientLine(demo).replace(/<[^>]+>/g, '') + ' (esempio)', text: Consent.fill(consentText(), consentVars(demo, 'Mario Rossi', 'paziente')),
         privacy: Consent.fill(docText('privacyText'), consentVars(demo, 'Mario Rossi', 'paziente')),

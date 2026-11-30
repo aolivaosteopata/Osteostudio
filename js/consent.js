@@ -1,7 +1,7 @@
 /* OsteoStudio – testi predefiniti di consenso informato e informativa privacy (modificabili in Impostazioni).
    Adattati dai moduli dello studio. Formato semplice: "# " titolo, "## " sottotitolo, "- " punto elenco,
    ogni altra riga è un paragrafo.
-   Segnaposto: {{dichiarante}} {{paziente}} {{professionista}} {{titolo}} {{albo}} {{piva}}
+   Segnaposto: {{dichiarante}} {{paziente}} {{paziente_dati}} {{professionista}} {{titolo}} {{albo}} {{piva}}
                {{indirizzo_studio}} {{telefono_studio}} {{email_studio}} {{data}}
    Da far verificare a un consulente legale/privacy o all'associazione di categoria. */
 'use strict';
@@ -93,7 +93,7 @@ Ai sensi degli artt. 15-22 del GDPR, l'interessato ha diritto di:
 Per esercitare i propri diritti l'interessato può contattare il titolare ai recapiti indicati al punto 1.
 
 ## Presa visione
-Dichiaro di aver letto e compreso la presente informativa e prendo atto che il trattamento dei dati per le finalità A e B è necessario per l'erogazione della prestazione. Esprimo inoltre le scelte indicate di seguito per i trattamenti facoltativi.
+Io sottoscritto/a {{dichiarante}} dichiaro di aver letto e compreso la presente informativa e prendo atto che il trattamento dei dati per le finalità A e B è necessario per l'erogazione della prestazione. Esprimo inoltre le scelte indicate di seguito per i trattamenti facoltativi.
 
 Informativa redatta ai sensi dell'art. 13 del Regolamento UE 2016/679, del D.Lgs. 196/2003 come modificato dal D.Lgs. 101/2018 e del Provvedimento del Garante n. 55 del 7 marzo 2019.`;
 
